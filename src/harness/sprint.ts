@@ -11,6 +11,8 @@ import { readState, writeState } from './state.js';
 export interface SprintEvidence {
   kind: 'command' | 'url' | 'test' | 'browser' | 'manual' | 'log';
   value: string;
+  /** Command used by sprint accept to re-check browser/URL/log evidence. */
+  replay_command?: string;
   at?: string;
 }
 
@@ -45,6 +47,8 @@ export interface Sprint {
   name: string;
   goal: string;
   feature: string;
+  /** Declared identity of the agent responsible for implementation. */
+  generator?: string;
   status:
     'proposed' | 'approved' | 'in_progress' | 'pending_review' | 'passed' | 'failed' | 'blocked';
   definition_of_done?: string[];
@@ -67,6 +71,7 @@ export function defaultSprint(patch: Partial<Sprint> = {}): Sprint {
     name: 'sprint-1',
     goal: '',
     feature: '',
+    generator: 'generator',
     status: 'proposed',
     criteria: [],
     iterations: 0,
@@ -113,22 +118,20 @@ export function nextUnpassedFeature(plan: PlanLike | null): PlanFeature | null {
 
 export function sprintFromPlan(plan: PlanLike | null, featureName?: string): Sprint {
   const feature = plan?.features?.find((f) => f.name === featureName) ?? nextUnpassedFeature(plan);
-  const criteria: SprintCriterion[] =
+  const descriptions =
     feature?.acceptance_criteria && feature.acceptance_criteria.length > 0
-      ? feature.acceptance_criteria.map((description, i) => ({
+      ? feature.acceptance_criteria
+      : [`${feature?.name ?? 'Feature'} works end-to-end on the demo path.`];
+  const criterionWeight = 1 / descriptions.length;
+  const criteria: SprintCriterion[] = descriptions.map((description, i) => ({
           id: `c${i + 1}`,
           description,
           passes: false,
+          score: 0,
+          weight: criterionWeight,
+          threshold: 4,
           evidence: [],
-        }))
-      : [
-          {
-            id: 'c1',
-            description: `${feature?.name ?? 'Feature'} works end-to-end on the demo path.`,
-            passes: false,
-            evidence: [],
-          },
-        ];
+        }));
   return defaultSprint({
     name: (featureName ?? feature?.name) ? `sprint-${feature?.name ?? 'next'}` : 'sprint-1',
     feature: feature?.name ?? featureName ?? 'next-unpassed-feature',

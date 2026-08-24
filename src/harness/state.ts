@@ -34,18 +34,22 @@ function validatorFor(schemaPath: string) {
 }
 
 /**
- * Given a state filename like "plan.json", resolve the matching schema path
- * `src/state/schemas/plan.schema.json`. Callers may override via opts.schema.
+ * Given a state filename like "plan.json", resolve the package's canonical
+ * schema. A target-repo schema is only a fallback when no package root can be
+ * located; intentional custom schemas must be passed explicitly.
  */
 export function defaultSchemaPath(repoRoot: string, file: string): string {
   const stem = basename(file, extname(file));
   const schemaName = `${stem}.schema.json`;
-  const local = resolve(repoRoot, 'src/state/schemas', schemaName);
-  if (existsSync(local)) return local;
+  // Canonical harness state must be validated by the installed package, not
+  // by a schema supplied by the target repository. Callers that intentionally
+  // need a custom schema can still pass opts.schema explicitly.
   if (PACKAGE_SCHEMAS) {
     const bundled = join(PACKAGE_SCHEMAS, schemaName);
     if (existsSync(bundled)) return bundled;
   }
+  const local = resolve(repoRoot, 'src/state/schemas', schemaName);
+  if (existsSync(local)) return local;
   return local;
 }
 

@@ -18,6 +18,7 @@ VERSION = "1.0"  # contract pin: hackathon validate-skill checks this
 
 import argparse
 import json
+import math
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,6 +33,7 @@ CANDIDATES = [
         "speed": 0.9,
         "setup_cost": 1,
         "prize_fit": ["best new developer tool", "best ai use"],
+        "integrations": ["openai", "stripe", "supabase", "vercel"],
         "bootstrap": [
             "npx create-next-app@latest my-app --typescript --eslint --app",
             "cd my-app && npm run dev",
@@ -45,6 +47,7 @@ CANDIDATES = [
         "speed": 0.9,
         "setup_cost": 1,
         "prize_fit": ["best new developer tool"],
+        "integrations": ["firebase", "supabase", "openai"],
         "bootstrap": [
             "npm create vite@latest my-app -- --template react-ts",
             "cd my-app && npm install && npm run dev",
@@ -58,6 +61,7 @@ CANDIDATES = [
         "speed": 0.85,
         "setup_cost": 1,
         "prize_fit": ["best ai use", "best new developer tool"],
+        "integrations": ["openai", "anthropic", "postgres", "stripe"],
         "bootstrap": [
             "python -m venv .venv && source .venv/bin/activate",
             "pip install fastapi uvicorn",
@@ -71,6 +75,7 @@ CANDIDATES = [
         "speed": 0.85,
         "setup_cost": 1,
         "prize_fit": ["best ai use"],
+        "integrations": ["openai", "anthropic", "postgres"],
         "bootstrap": [
             "python -m venv .venv && source .venv/bin/activate",
             "pip install flask",
@@ -84,6 +89,7 @@ CANDIDATES = [
         "speed": 0.7,
         "setup_cost": 2,
         "prize_fit": ["best new developer tool"],
+        "integrations": ["firebase", "supabase"],
         "bootstrap": [
             "npx create-expo-app my-app --template blank-typescript",
             "cd my-app && npx expo start",
@@ -97,6 +103,7 @@ CANDIDATES = [
         "speed": 0.85,
         "setup_cost": 1,
         "prize_fit": ["best new developer tool"],
+        "integrations": ["stripe", "openai", "postgres"],
         "bootstrap": [
             "npm init -y && npm install express",
             "node server.js  # write `const express = require('express'); const app = express();` first",
@@ -110,6 +117,7 @@ CANDIDATES = [
         "speed": 0.95,
         "setup_cost": 1,
         "prize_fit": ["best ai use", "best sustainability"],
+        "integrations": ["openai", "anthropic", "snowflake"],
         "bootstrap": [
             "python -m venv .venv && source .venv/bin/activate",
             "pip install streamlit",
@@ -123,6 +131,7 @@ CANDIDATES = [
         "speed": 0.8,
         "setup_cost": 1,
         "prize_fit": ["best new developer tool"],
+        "integrations": ["postgres"],
         "bootstrap": [
             "go mod init myapp",
             "create main.go with a net/http server on :8080",
@@ -136,6 +145,7 @@ CANDIDATES = [
         "speed": 0.6,
         "setup_cost": 2,
         "prize_fit": ["best new developer tool"],
+        "integrations": ["postgres"],
         "bootstrap": [
             "cargo new myapp && cd myapp",
             "cargo run  # prints Hello, world!",
@@ -148,7 +158,7 @@ def parse_csv(s):
     return [t.strip() for t in s.split(",") if t.strip()]
 
 
-def score(c, team, prize):
+def score(c, team, prize, must_integrate, time_remaining, team_size):
     overlap = team & set(c["needs"])
     skill_match = len(overlap) / len(c["needs"]) if c["needs"] else 0
     if prize is None:
@@ -157,7 +167,23 @@ def score(c, team, prize):
         prize_fit = 1.0
     else:
         prize_fit = 0.1
-    s = skill_match * 3 + c["speed"] * 2 + prize_fit * 2 - c["setup_cost"]
+    required_integrations = set(x.lower() for x in parse_csv(must_integrate or ""))
+    known_integrations = set(c["integrations"])
+    integration_fit = (
+        0.5 if not required_integrations
+        else len(required_integrations & known_integrations) / len(required_integrations)
+    )
+    available_workers = max(1, min(team_size, max(1, len(overlap))))
+    effective_setup_minutes = math.ceil((c["setup_cost"] + 25) / available_workers)
+    time_feasibility = min(1.0, time_remaining / effective_setup_minutes)
+    s = (
+        skill_match * 3
+        + c["speed"] * 2
+        + prize_fit * 2
+        + integration_fit * 2
+        + time_feasibility * 2
+        - c["setup_cost"]
+    )
     return s, {
         "stack": c["stack"],
         "score": round(s, 2),
@@ -165,6 +191,9 @@ def score(c, team, prize):
         "speed": c["speed"],
         "prize_fit": round(prize_fit, 2),
         "setup_cost": c["setup_cost"],
+        "integration_fit": integration_fit,
+        "time_feasibility": round(time_feasibility, 2),
+        "effective_setup_minutes": effective_setup_minutes,
         "bootstrap": c["bootstrap"],
     }
 
@@ -184,13 +213,33 @@ def main():
     if not team:
         sys.stderr.write("refuse: team_skills is empty; add at least one skill\n")
         return 2
+    if args.team_size <= 0:
+        sys.stderr.write("refuse: team_size must be >= 1\n")
+        return 2
+    if args.time_remaining <= 0:
+        sys.stderr.write("refuse: time_remaining must be > 0\n")
+        return 2
 
     candidates = [c for c in CANDIDATES if args.demo_format in c["formats"]]
     if not candidates:
         sys.stderr.write(f"refuse: no viable stacks for demo_format={args.demo_format}\n")
         return 2
+    required_integrations = set(x.lower() for x in parse_csv(args.must_integrate or ""))
+    if required_integrations:
+        candidates = [
+            c for c in candidates
+            if required_integrations <= set(c["integrations"])
+        ]
+        if not candidates:
+            sys.stderr.write(
+                "refuse: no stack satisfies --must-integrate; run a 30-minute integration spike\n"
+            )
+            return 2
 
-    scored = [score(c, team, args.prize_category) for c in candidates]
+    scored = [
+        score(c, team, args.prize_category, args.must_integrate, args.time_remaining, args.team_size)
+        for c in candidates
+    ]
     scored.sort(key=lambda t: t[0], reverse=True)
     top_score, top = scored[0]
     runners = [s[1] for s in scored[1:3]]
@@ -208,13 +257,32 @@ def main():
             "score": top["score"],
             "rationale": (
                 f"team has {matched} of {len(needs)} required skills; "
-                f"setup_cost={top['setup_cost']}min; speed={top['speed']}"
+                f"effective_setup={top['effective_setup_minutes']}min; "
+                f"integration_fit={top['integration_fit']}; time_feasibility={top['time_feasibility']}"
             ),
+            "scoring": {
+                "skill_match": top["skill_match"],
+                "speed": top["speed"],
+                "prize_fit": top["prize_fit"],
+                "integration_fit": top["integration_fit"],
+                "time_feasibility": top["time_feasibility"],
+                "effective_setup_minutes": top["effective_setup_minutes"],
+            },
         },
-        "runners_up": [{"stack": r["stack"], "score": r["score"]} for r in runners],
+        "runners_up": [{
+            "stack": r["stack"],
+            "tradeoff": f"score={r['score']}; integration_fit={r['integration_fit']}; time_feasibility={r['time_feasibility']}",
+        } for r in runners],
+        "anti_recommendation": {
+            "stack": anti["stack"],
+            "failure_mode": f"lowest delivery-adjusted score={anti['score']}",
+        },
         "bootstrap": {
-            "steps": top["bootstrap"],
-            "estimated_minutes": top["setup_cost"] + 25,
+            "steps": [
+                {"order": i, "command": command}
+                for i, command in enumerate(top["bootstrap"], 1)
+            ],
+            "total_minutes": top["effective_setup_minutes"],
         },
     }
 

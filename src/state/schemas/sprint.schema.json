@@ -14,6 +14,11 @@
     "name": { "type": "string", "minLength": 1 },
     "goal": { "type": "string", "minLength": 1 },
     "feature": { "type": "string", "minLength": 1 },
+    "generator": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Declared identity of the generator; a passing evaluator must use a different identity."
+    },
     "status": {
       "enum": [
         "proposed",
@@ -55,6 +60,7 @@
                   "enum": ["command", "url", "test", "browser", "manual", "log"]
                 },
                 "value": { "type": "string", "minLength": 1 },
+                "replay_command": { "type": "string", "minLength": 1 },
                 "at": { "type": "string", "format": "date-time" }
               }
             }

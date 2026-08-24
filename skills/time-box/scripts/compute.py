@@ -61,10 +61,12 @@ def parse_demo_at(s):
 def allocate(remaining_minutes, current_stage, team_size, buffer_minutes):
     work_budget = max(0, remaining_minutes - buffer_minutes)
     idx = STAGES.index(current_stage)
-    future = tuple(STAGES[idx + 1 :])
+    # remaining_minutes starts now, so the current stage must own the first
+    # allocation. Excluding it made burn-rate divide by the next stage's budget.
+    future = tuple(STAGES[idx:])
     weights = SPLIT_TABLE.get(future)
     if weights is None:
-        raise SystemExit(f"refuse: current_stage={current_stage!r} is the last stage, nothing to allocate")
+        raise SystemExit(f"refuse: no allocation profile for current_stage={current_stage!r}")
     total = sum(weights)
     per_stage = [round(work_budget * w / total) for w in weights]
     per_person = [round(mins / team_size / 15) * 15 for mins in per_stage]
@@ -129,6 +131,12 @@ def main():
     if args.team_size <= 0:
         sys.stderr.write("refuse: team_size must be >= 1\n")
         return 2
+    if not 0 <= args.stage_progress <= 1:
+        sys.stderr.write("refuse: stage_progress must be between 0 and 1\n")
+        return 2
+    if args.burn_rate_threshold <= 0:
+        sys.stderr.write("refuse: burn_rate_threshold must be > 0\n")
+        return 2
 
     future, per_stage, per_person, warnings = allocate(
         args.time_remaining, args.current_stage, args.team_size, args.buffer
@@ -160,16 +168,21 @@ def main():
     slipping = (
         args.current_stage == "build"
         and burn_rate is not None
-        and burn_rate > 1.0
+        and burn_rate >= args.burn_rate_threshold
+        and args.stage_progress < burn_rate
     )
 
     recovery = None
     if slipping and current_budget > 0:
-        recovery = compute_recovery(current_budget, args.elapsed, per_person[0] if per_person else 0)
+        progress_floor = max(args.stage_progress, min(args.burn_rate_threshold, 1.0), 0.01)
+        projected_consumed = args.elapsed / progress_floor
+        recovery = compute_recovery(
+            current_budget, projected_consumed, per_person[0] if per_person else 0
+        )
 
     # Minimum-viable demo check: can we still ship a --demo-target-minutes demo?
-    future_mins = sum(per_stage)
-    mvd_feasible = future_mins >= args.demo_target_minutes + 30  # 30 = slack for stage transitions
+    demo_budget = next((mins for stage, mins in zip(future, per_stage) if stage == "demo"), 0)
+    mvd_feasible = demo_budget >= args.demo_target_minutes
 
     rec = {
         "version": "1.0",
@@ -177,10 +190,12 @@ def main():
         "time_remaining_minutes": args.time_remaining,
         "team_size": args.team_size,
         "current_stage": args.current_stage,
+        "stage_progress": args.stage_progress,
         "burn_rate": burn_rate,
         "burn_rate_threshold": args.burn_rate_threshold,
         "demo_target_minutes": args.demo_target_minutes,
         "minimum_viable_demo_feasible": mvd_feasible,
+        "slipping": slipping,
         "schedule": schedule,
         "alarms": all_alarms,
         "recovery": recovery,

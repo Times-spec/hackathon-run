@@ -12,6 +12,7 @@
 
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 import {
   readSprint,
@@ -35,7 +36,7 @@ interface PlanLikeForSprint {
     classification?: string;
     passes?: boolean;
     acceptance_criteria?: string[];
-    evidence?: Array<{ kind: string; value: string; at?: string }>;
+    evidence?: Array<{ kind: string; value: string; replay_command?: string; at?: string }>;
     sprint?: string | null;
     owner?: string;
     last_verified_at?: string;
@@ -46,8 +47,18 @@ interface EvalResultLike {
   version?: string;
   sprint?: string;
   verdict?: 'pass' | 'fail' | 'blocked' | 'pending';
+  evaluator?: string;
   strategy?: 'refine' | 'pivot' | 'replan' | 'stop';
-  rubric?: unknown;
+  rubric?: {
+    dimensions?: Array<{
+      id?: string;
+      name?: string;
+      description?: string;
+      weight?: number;
+      threshold?: number;
+      score?: number;
+    }>;
+  };
   criteria?: Array<{
     id?: string;
     description?: string;
@@ -55,7 +66,7 @@ interface EvalResultLike {
     score?: number;
     weight?: number;
     threshold?: number;
-    evidence?: Array<{ kind: string; value: string; at?: string }>;
+    evidence?: Array<{ kind: string; value: string; replay_command?: string; at?: string }>;
   }>;
   feedback?: string[];
   iterations?: number;
@@ -72,6 +83,7 @@ export interface SprintOptions {
   force?: boolean;
   json?: boolean;
   owner?: string;
+  generator?: string;
 }
 
 function readPlan(cwd: string): PlanLikeForSprint | null {
@@ -95,6 +107,7 @@ function buildEvalSkeleton(sprint: Sprint) {
     version: '1.0',
     generated_at: new Date().toISOString(),
     sprint: sprint.name,
+    evaluator: 'unassigned',
     verdict: 'pending',
     criteria: sprint.criteria.map((criterion) => ({
       id: criterion.id,
@@ -107,10 +120,119 @@ function buildEvalSkeleton(sprint: Sprint) {
     })),
     feedback: [],
     strategy: 'refine',
-    ...(sprint.rubric ? { rubric: sprint.rubric } : {}),
+    ...(sprint.rubric
+      ? {
+          rubric: {
+            dimensions: sprint.rubric.dimensions.map((dimension) => ({
+              ...dimension,
+              score: 0,
+            })),
+          },
+        }
+      : {}),
     iterations: sprint.iterations ?? 0,
     budget_minutes: sprint.budget_minutes ?? 0,
   };
+}
+
+function evaluationGateFailures(
+  sprint: Sprint,
+  evalResult: EvalResultLike,
+  cwd: string,
+): string[] {
+  const failures: string[] = [];
+  const evaluator = evalResult.evaluator?.trim();
+  const generator = sprint.generator?.trim();
+  if (!generator || generator.toLowerCase() === 'unassigned') {
+    failures.push('A passing verdict requires a declared generator identity.');
+  }
+  if (!evaluator || evaluator.toLowerCase() === 'unassigned') {
+    failures.push('A passing verdict requires a declared independent evaluator identity.');
+  } else if (generator && evaluator.toLowerCase() === generator.toLowerCase()) {
+    failures.push('Generator and evaluator use the same identity; independent evaluation is required.');
+  }
+  const criteria = evalResult.criteria ?? [];
+  const ids = criteria.map((criterion) => criterion.id);
+  if (new Set(ids).size !== ids.length) failures.push('Evaluator criteria contain duplicate ids.');
+
+  for (const contract of sprint.criteria) {
+    const evaluated = criteria.find((criterion) => criterion.id === contract.id);
+    if (!evaluated) {
+      failures.push(`Criterion ${contract.id} is missing from evaluator output.`);
+      continue;
+    }
+    if (evaluated.passes !== true) continue;
+    const evidence = evaluated.evidence ?? [];
+    const machineCheckable = evidence.some(
+      (item) => item.kind !== 'manual' && typeof item.value === 'string' && item.value.trim().length > 0,
+    );
+    if (!machineCheckable) {
+      failures.push(
+        `Criterion ${contract.id} cannot pass without machine-checkable evidence (command, test, browser, URL, or log).`,
+      );
+    }
+    const replayable = evidence.find(
+      (item) =>
+        (typeof item.replay_command === 'string' && item.replay_command.trim().length > 0) ||
+        ((item.kind === 'command' || item.kind === 'test') && item.value.trim().length > 0),
+    );
+    if (!replayable) {
+      failures.push(
+        `Criterion ${contract.id} has no replayable evidence; add command/test evidence or replay_command.`,
+      );
+    } else {
+      const command = replayable.replay_command?.trim() || replayable.value.trim();
+      const replay = spawnSync(command, {
+        cwd,
+        shell: true,
+        encoding: 'utf8',
+        timeout: 30_000,
+      });
+      if (replay.status !== 0) {
+        const detail = replay.error?.message ?? replay.stderr?.trim() ?? `exit ${replay.status}`;
+        failures.push(`Criterion ${contract.id} evidence replay failed: ${detail}`);
+      }
+    }
+    if (contract.threshold != null) {
+      if (evaluated.threshold !== contract.threshold) {
+        failures.push(
+          `Criterion ${contract.id} changed threshold ${contract.threshold} to ${evaluated.threshold}; contract thresholds are immutable.`,
+        );
+      }
+      if (evaluated.weight !== contract.weight) {
+        failures.push(`Criterion ${contract.id} changed its contract weight.`);
+      }
+      if (typeof evaluated.score !== 'number' || evaluated.score < contract.threshold) {
+        failures.push(
+          `Criterion ${contract.id} score ${evaluated.score ?? 'missing'} is below hard threshold ${contract.threshold}.`,
+        );
+      }
+    }
+  }
+
+  if (sprint.rubric) {
+    const evaluatedDimensions = evalResult.rubric?.dimensions ?? [];
+    const dimensionIds = evaluatedDimensions.map((dimension) => dimension.id);
+    if (new Set(dimensionIds).size !== dimensionIds.length) {
+      failures.push('Evaluator rubric contains duplicate dimension ids.');
+    }
+    for (const contract of sprint.rubric.dimensions) {
+      const evaluated = evaluatedDimensions.find((dimension) => dimension.id === contract.id);
+      if (!evaluated) {
+        failures.push(`Rubric dimension ${contract.id} is missing from evaluator output.`);
+        continue;
+      }
+      if (evaluated.threshold !== contract.threshold || evaluated.weight !== contract.weight) {
+        failures.push(`Rubric dimension ${contract.id} changed its contract weight or threshold.`);
+      }
+      if (typeof evaluated.score !== 'number' || evaluated.score < contract.threshold) {
+        failures.push(
+          `Rubric ${contract.id} score ${evaluated.score ?? 'missing'} is below hard threshold ${contract.threshold}.`,
+        );
+      }
+    }
+  }
+  return failures;
 }
 
 export function sprint(opts: SprintOptions): number {
@@ -137,6 +259,7 @@ export function sprint(opts: SprintOptions): number {
     const sprintData = sprintFromPlan(plan, opts.feature);
     sprintData.name = opts.name ?? sprintData.name;
     sprintData.goal = opts.goal ?? sprintData.goal;
+    sprintData.generator = opts.generator ?? process.env.HACKATHON_ACTOR ?? sprintData.generator;
     if (opts.minutes != null) sprintData.budget_minutes = opts.minutes;
     if (opts.maxIterations != null) sprintData.max_iterations = opts.maxIterations;
     writeSprint(cwd, sprintData);
@@ -266,10 +389,13 @@ export function sprint(opts: SprintOptions): number {
     }
 
     const evalCriteria = evalResult.criteria ?? [];
+    const gateFailures =
+      verdict === 'pass' ? evaluationGateFailures(current, evalResult, cwd) : [];
     const allPass =
       verdict === 'pass' &&
       evalCriteria.length === current.criteria.length &&
-      evalCriteria.every((criterion) => criterion.passes === true);
+      evalCriteria.every((criterion) => criterion.passes === true) &&
+      gateFailures.length === 0;
     const plan = readPlan(cwd);
     if (!plan || !Array.isArray(plan.features)) {
       log.err('plan.json missing or invalid; cannot update the feature');
@@ -294,7 +420,7 @@ export function sprint(opts: SprintOptions): number {
         threshold: evaluated?.threshold ?? criterion.threshold,
       };
     });
-    const feedback = evalResult.feedback ?? [];
+    const feedback = [...(evalResult.feedback ?? []), ...gateFailures];
     const iterations = (current.iterations ?? 0) + 1;
     const strategy = evalResult.strategy ?? 'refine';
 

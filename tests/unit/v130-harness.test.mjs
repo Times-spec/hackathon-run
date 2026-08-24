@@ -171,6 +171,19 @@ describe('operator controls', () => {
 });
 
 describe('sprint contract', () => {
+  it('records the declared generator identity when creating a sprint', () => {
+    const repo = makeHarnessRepo();
+    writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
+    const r = spawnSync(
+      process.execPath,
+      [CLI, 'sprint', 'new', '--feature', 'Auth', '--generator', 'builder-a', '-C', repo],
+      { encoding: 'utf8' },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(readSprint(repo).generator, 'builder-a');
+    rmSync(repo, { recursive: true, force: true });
+  });
+
   it('creates a default-FAIL contract from the first unpassed KEEP feature', () => {
     const repo = makeHarnessRepo();
     writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
@@ -179,6 +192,8 @@ describe('sprint contract', () => {
     assert.equal(sprint.status, 'proposed');
     assert.equal(sprint.criteria.length, 1);
     assert.equal(sprint.criteria[0].passes, false);
+    assert.equal(sprint.criteria[0].threshold, 4);
+    assert.equal(sprint.criteria[0].weight, 1);
     writeSprint(repo, sprint);
     assert.ok(readSprint(repo));
     rmSync(repo, { recursive: true, force: true });
@@ -220,9 +235,298 @@ describe('sprint contract', () => {
     assert.equal(evalData.criteria[0].threshold, 4);
     rmSync(repo, { recursive: true, force: true });
   });
+
+  it('sprint review creates default-FAIL scores for every rubric dimension', () => {
+    const repo = makeHarnessRepo();
+    const contract = sprintFromPlan(validPlan());
+    writeSprint(repo, { ...contract, status: 'approved' });
+    const r = spawnSync(process.execPath, [CLI, 'sprint', 'review', '-C', repo], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    const evalData = readState({ repoRoot: repo, file: 'eval.json' });
+    assert.ok(evalData.rubric.dimensions.length > 0);
+    assert.ok(evalData.rubric.dimensions.every((dimension) => dimension.score === 0));
+    rmSync(repo, { recursive: true, force: true });
+  });
 });
 
 describe('sprint accept runtime loop', () => {
+  it('rejects a passing verdict when a criterion has no machine-checkable evidence', () => {
+    const repo = makeHarnessRepo();
+    writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
+    let r = spawnSync(process.execPath, [CLI, 'sprint', 'new', '--feature', 'Auth', '-C', repo], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    r = spawnSync(process.execPath, [CLI, 'sprint', 'approve', '-C', repo], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    r = spawnSync(process.execPath, [CLI, 'sprint', 'review', '-C', repo], { encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    writeState({
+      repoRoot: repo,
+      file: 'eval.json',
+      data: {
+        version: '1.0',
+        generated_at: new Date().toISOString(),
+        sprint: 'sprint-Auth',
+        verdict: 'pass',
+        criteria: [
+          {
+            id: 'c1',
+            description: 'A user can sign up and see the dashboard.',
+            passes: true,
+            evidence: [],
+          },
+        ],
+        feedback: [],
+      },
+    });
+    r = spawnSync(process.execPath, [CLI, 'sprint', 'accept', '--json', '-C', repo], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 1);
+    const rejected = JSON.parse(r.stdout);
+    assert.equal(rejected.ok, false);
+    assert.match(rejected.feedback.join(' '), /machine-checkable evidence/i);
+    assert.equal(readState({ repoRoot: repo, file: 'plan.json' }).features[0].passes, false);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('rejects a criterion whose score is below its hard threshold', () => {
+    const repo = makeHarnessRepo();
+    writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
+    writeSprint(
+      repo,
+      defaultSprint({
+        name: 'sprint-Auth',
+        goal: 'A user can sign up and save a note.',
+        feature: 'Auth',
+        status: 'pending_review',
+        criteria: [
+          {
+            id: 'c1',
+            description: 'A user can sign up and see the dashboard.',
+            passes: false,
+            threshold: 4,
+            evidence: [],
+          },
+        ],
+      }),
+    );
+    writeState({
+      repoRoot: repo,
+      file: 'eval.json',
+      data: {
+        version: '1.0',
+        generated_at: new Date().toISOString(),
+        sprint: 'sprint-Auth',
+        verdict: 'pass',
+        criteria: [
+          {
+            id: 'c1',
+            description: 'A user can sign up and see the dashboard.',
+            passes: true,
+            score: 3,
+            threshold: 4,
+            evidence: [{ kind: 'test', value: 'npm test -- auth' }],
+          },
+        ],
+        feedback: [],
+      },
+    });
+    const r = spawnSync(process.execPath, [CLI, 'sprint', 'accept', '--json', '-C', repo], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 1);
+    const rejected = JSON.parse(r.stdout);
+    assert.match(rejected.feedback.join(' '), /score 3.*threshold 4/i);
+    assert.equal(readState({ repoRoot: repo, file: 'plan.json' }).features[0].passes, false);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('rejects deletion of a default criterion threshold, weight, and score', () => {
+    const repo = makeHarnessRepo();
+    writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
+    const contract = sprintFromPlan(validPlan());
+    writeSprint(repo, { ...contract, status: 'pending_review' });
+    writeState({
+      repoRoot: repo,
+      file: 'eval.json',
+      data: {
+        version: '1.0', generated_at: new Date().toISOString(), sprint: contract.name,
+        evaluator: 'evaluator-a', verdict: 'pass',
+        criteria: [{
+          id: 'c1', description: contract.criteria[0].description, passes: true,
+          evidence: [{ kind: 'test', value: 'node -e "process.exit(0)"' }],
+        }],
+        rubric: { dimensions: contract.rubric.dimensions.map((dimension) => ({
+          ...dimension, score: dimension.threshold,
+        })) },
+        feedback: [],
+      },
+    });
+    const r = spawnSync(process.execPath, [CLI, 'sprint', 'accept', '--json', '-C', repo], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 1);
+    assert.match(JSON.parse(r.stdout).feedback.join(' '), /threshold|weight|score/i);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('rejects a passing verdict when any rubric dimension misses its threshold', () => {
+    const repo = makeHarnessRepo();
+    writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
+    const contract = sprintFromPlan(validPlan());
+    writeSprint(repo, { ...contract, status: 'pending_review' });
+    writeState({
+      repoRoot: repo,
+      file: 'eval.json',
+      data: {
+        version: '1.0',
+        generated_at: new Date().toISOString(),
+        sprint: contract.name,
+        verdict: 'pass',
+        criteria: [
+          {
+            id: 'c1',
+            description: 'A user can sign up and see the dashboard.',
+            passes: true,
+            evidence: [{ kind: 'browser', value: 'clicked sign up; dashboard rendered' }],
+          },
+        ],
+        rubric: {
+          dimensions: contract.rubric.dimensions.map((dimension, index) => ({
+            ...dimension,
+            score: index === 0 ? dimension.threshold - 1 : dimension.threshold,
+          })),
+        },
+        feedback: [],
+      },
+    });
+    const r = spawnSync(process.execPath, [CLI, 'sprint', 'accept', '--json', '-C', repo], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 1);
+    const rejected = JSON.parse(r.stdout);
+    assert.match(rejected.feedback.join(' '), /rubric.*functionality.*threshold/i);
+    assert.equal(readState({ repoRoot: repo, file: 'plan.json' }).features[0].passes, false);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('rejects self-evaluation when generator and evaluator identities match', () => {
+    const repo = makeHarnessRepo();
+    writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
+    const contract = { ...sprintFromPlan(validPlan()), generator: 'agent-a' };
+    writeSprint(repo, { ...contract, status: 'pending_review' });
+    writeState({
+      repoRoot: repo,
+      file: 'eval.json',
+      data: {
+        version: '1.0',
+        generated_at: new Date().toISOString(),
+        sprint: contract.name,
+        evaluator: 'agent-a',
+        verdict: 'pass',
+        criteria: [
+          {
+            id: 'c1',
+            description: 'A user can sign up and see the dashboard.',
+            passes: true,
+            evidence: [{ kind: 'browser', value: 'clicked sign up; dashboard rendered' }],
+          },
+        ],
+        rubric: {
+          dimensions: contract.rubric.dimensions.map((dimension) => ({
+            ...dimension,
+            score: dimension.threshold,
+          })),
+        },
+        feedback: [],
+      },
+    });
+    const r = spawnSync(process.execPath, [CLI, 'sprint', 'accept', '--json', '-C', repo], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 1);
+    const rejected = JSON.parse(r.stdout);
+    assert.match(rejected.feedback.join(' '), /independent|same identity/i);
+    assert.equal(readState({ repoRoot: repo, file: 'plan.json' }).features[0].passes, false);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('rejects a passing verdict when the sprint has no generator identity', () => {
+    const repo = makeHarnessRepo();
+    writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
+    const contract = sprintFromPlan(validPlan());
+    delete contract.generator;
+    writeSprint(repo, { ...contract, status: 'pending_review' });
+    writeState({
+      repoRoot: repo,
+      file: 'eval.json',
+      data: {
+        version: '1.0', generated_at: new Date().toISOString(), sprint: contract.name,
+        evaluator: 'evaluator-a', verdict: 'pass',
+        criteria: [{
+          id: 'c1', description: 'A user can sign up and see the dashboard.', passes: true,
+          evidence: [{ kind: 'test', value: 'node -e "process.exit(0)"' }],
+        }],
+        rubric: { dimensions: contract.rubric.dimensions.map((dimension) => ({
+          ...dimension, score: dimension.threshold,
+        })) },
+        feedback: [],
+      },
+    });
+    const r = spawnSync(process.execPath, [CLI, 'sprint', 'accept', '--json', '-C', repo], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 1);
+    assert.match(JSON.parse(r.stdout).feedback.join(' '), /generator identity/i);
+    assert.equal(readState({ repoRoot: repo, file: 'plan.json' }).features[0].passes, false);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
+  it('replays evaluator evidence and rejects a command that no longer passes', () => {
+    const repo = makeHarnessRepo();
+    writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
+    const contract = sprintFromPlan(validPlan());
+    writeSprint(repo, { ...contract, status: 'pending_review' });
+    writeState({
+      repoRoot: repo,
+      file: 'eval.json',
+      data: {
+        version: '1.0',
+        generated_at: new Date().toISOString(),
+        sprint: contract.name,
+        evaluator: 'evaluator-a',
+        verdict: 'pass',
+        criteria: [
+          {
+            id: 'c1',
+            description: 'A user can sign up and see the dashboard.',
+            passes: true,
+            evidence: [{ kind: 'test', value: 'node -e "process.exit(1)"' }],
+          },
+        ],
+        rubric: {
+          dimensions: contract.rubric.dimensions.map((dimension) => ({
+            ...dimension,
+            score: dimension.threshold,
+          })),
+        },
+        feedback: [],
+      },
+    });
+    const r = spawnSync(process.execPath, [CLI, 'sprint', 'accept', '--json', '-C', repo], {
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 1);
+    const rejected = JSON.parse(r.stdout);
+    assert.match(rejected.feedback.join(' '), /evidence replay.*failed/i);
+    assert.equal(readState({ repoRoot: repo, file: 'plan.json' }).features[0].passes, false);
+    rmSync(repo, { recursive: true, force: true });
+  });
+
   it('applies a passing evaluator verdict to plan, sprint, and session', () => {
     const repo = makeHarnessRepo();
     writeState({ repoRoot: repo, file: 'plan.json', data: validPlan() });
@@ -241,6 +545,7 @@ describe('sprint accept runtime loop', () => {
       encoding: 'utf8',
     });
     assert.equal(r.status, 0, r.stderr);
+    const activeContract = readSprint(repo);
 
     writeState({
       repoRoot: repo,
@@ -249,15 +554,25 @@ describe('sprint accept runtime loop', () => {
         version: '1.0',
         generated_at: new Date().toISOString(),
         sprint: 'sprint-Auth',
+        evaluator: 'evaluator-a',
         verdict: 'pass',
         criteria: [
           {
             id: 'c1',
             description: 'A user can sign up and see the dashboard.',
             passes: true,
-            evidence: [{ kind: 'command', value: 'npm test -- auth' }],
+            score: activeContract.criteria[0].threshold,
+            threshold: activeContract.criteria[0].threshold,
+            weight: activeContract.criteria[0].weight,
+            evidence: [{ kind: 'test', value: 'node -e "process.exit(0)"' }],
           },
         ],
+        rubric: {
+          dimensions: activeContract.rubric.dimensions.map((dimension) => ({
+            ...dimension,
+            score: dimension.threshold,
+          })),
+        },
         feedback: [],
       },
     });

@@ -73,6 +73,22 @@ def positioning_notes(prize, project):
     notes.append("Update the README headline + first paragraph to mirror the prizes language; judges skim.")
     return notes[:5]
 
+def decision_score(prize, fit, time_remaining, target_demo_minutes, previous):
+    """Blend project fit with delivery feasibility; previously won prizes are ineligible."""
+    estimated = max(1, int(prize.get('estimated_minutes', time_remaining)))
+    demo_minutes = max(1, int(prize.get('demo_minutes', target_demo_minutes)))
+    time_feasibility = min(1.0, time_remaining / estimated)
+    demo_feasibility = min(1.0, target_demo_minutes / demo_minutes)
+    already_won = prize.get('name', '').strip().lower() in previous
+    score = round(0.70 * fit + 0.20 * time_feasibility + 0.10 * demo_feasibility, 3)
+    if already_won:
+        score = -1.0
+    return score, {
+        'time_feasibility': round(time_feasibility, 3),
+        'demo_feasibility': round(demo_feasibility, 3),
+        'previous_prize': already_won,
+    }
+
 def main():
     ap = argparse.ArgumentParser(description='Pick the best prize to chase.')
     ap.add_argument('--prizes', required=True, help='path to prizes.json (list of {name,criteria,weight})')
@@ -93,13 +109,22 @@ def main():
         sys.stderr.write('refuse: project has no demo_goal; run scope-knife first')
         return 2
     team = parse_csv(args.team_skills)
-    previous = set(parse_csv(args.previous_prizes))
+    previous = set(p.lower() for p in parse_csv(args.previous_prizes))
 
     scored = []
     for p in prizes:
         s, breakdown = fit_score(p, project, team)
-        scored.append({'prize': p, 'score': s, 'breakdown': breakdown})
-    scored.sort(key=lambda r: (-r['score'], -r['prize'].get('weight', 1)))
+        selection_score, feasibility = decision_score(
+            p, s, args.time_remaining, args.target_demo_minutes, previous
+        )
+        breakdown.update(feasibility)
+        scored.append({
+            'prize': p,
+            'score': s,
+            'selection_score': selection_score,
+            'breakdown': breakdown,
+        })
+    scored.sort(key=lambda r: (-r['selection_score'], -r['prize'].get('weight', 1)))
 
     target = scored[0]
     anti = scored[-2:] if len(scored) >= 2 else []
@@ -110,11 +135,16 @@ def main():
         'target_prize': {
             'name': target['prize']['name'],
             'fit_score': target['score'],
+            'selection_score': target['selection_score'],
             'weight': target['prize'].get('weight', 1),
             'breakdown': target['breakdown'],
-            'rationale': 'Best fit across ' + str(len(prizes)) + ' prizes; criteria_overlap=' + str(target['breakdown']['criteria_overlap']) + ' demo_goal_match=' + str(target['breakdown']['demo_goal_match']),
+            'rationale': 'Best feasible target across ' + str(len(prizes)) + ' prizes; criteria_overlap=' + str(target['breakdown']['criteria_overlap']) + ' time_feasibility=' + str(target['breakdown']['time_feasibility']) + ' demo_feasibility=' + str(target['breakdown']['demo_feasibility']),
         },
-        'anti_targets': [{'name': a['prize']['name'], 'fit_score': a['score'], 'reason': 'lowest fit_score'} for a in anti],
+        'anti_targets': [{
+            'name': a['prize']['name'],
+            'fit_score': a['score'],
+            'reason': 'already won' if a['breakdown']['previous_prize'] else 'lowest delivery-adjusted score',
+        } for a in anti],
         'positioning': positioning_notes(target['prize'], project),
     }
 
@@ -134,6 +164,8 @@ def main():
         '- demo_goal match: ' + str(target['breakdown']['demo_goal_match']),
         '- stack match: ' + str(target['breakdown']['stack_match']),
         '- team fit: ' + str(target['breakdown']['team_fit']),
+        '- time feasibility: ' + str(target['breakdown']['time_feasibility']),
+        '- demo feasibility: ' + str(target['breakdown']['demo_feasibility']),
         '',
         '## Positioning (next 30 minutes)',
         '',
@@ -142,7 +174,7 @@ def main():
         md.append('- ' + n)
     if anti:
         md += ['', '## Skip', '']
-        for a in anti:
+        for a in rec['anti_targets']:
             md.append('- ' + a['name'] + ' (fit_score ' + str(a['fit_score']) + '): low fit for this project')
     (out / 'artifacts' / 'prize-strategy.md').write_text(' '.join(md) + ' ', encoding='utf-8')
 

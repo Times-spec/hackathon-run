@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -99,7 +100,7 @@ def scan_secrets(repo: str) -> dict:
             if rel.endswith(".env.example"):
                 continue
             if rel.startswith(".env") or "/.env" in rel:
-                findings.append({"file": rel, "pattern": ".env file", "line": 1})
+                findings.append({"file": rel, "pattern": ".env file", "line": 1, "source": "working-tree"})
                 continue
             if not fn.endswith((".py", ".js", ".ts", ".tsx", ".jsx", ".go",
                                 ".rs", ".java", ".json", ".yaml", ".yml",
@@ -112,8 +113,69 @@ def scan_secrets(repo: str) -> dict:
             for i, line in enumerate(lines, 1):
                 for pat in SECRET_PATTERNS:
                     if pat.search(line):
-                        findings.append({"file": rel, "pattern": pat.pattern[:40], "line": i})
-    return {"clean": len(findings) == 0, "findings": findings}
+                        findings.append({"file": rel, "pattern": pat.pattern[:40], "line": i, "source": "working-tree"})
+
+    history_scanned = False
+    history_truncated = False
+    try:
+        history = subprocess.run(
+            ["git", "-C", repo, "log", "--all", "--format=commit:%H", "-p", "--no-ext-diff", "--unified=0"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            timeout=10,
+        )
+        if history.returncode == 0:
+            history_scanned = True
+            max_chars = 5_000_000
+            output = history.stdout
+            if len(output) > max_chars:
+                output = output[:max_chars]
+                history_truncated = True
+            commit = "unknown"
+            history_file = "unknown"
+            seen = set()
+            for history_line, line in enumerate(output.splitlines(), 1):
+                if line.startswith("commit:"):
+                    commit = line.removeprefix("commit:")[:12]
+                    continue
+                if line.startswith("+++ b/"):
+                    history_file = line.removeprefix("+++ b/")
+                    continue
+                if not line.startswith("+") or line.startswith("+++"):
+                    continue
+                content = line[1:]
+                for pat in SECRET_PATTERNS:
+                    if pat.search(content):
+                        key = (commit, history_file, pat.pattern)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        findings.append({
+                            "file": f"{history_file}@{commit}",
+                            "pattern": pat.pattern[:40],
+                            "line": history_line,
+                            "source": "git-history",
+                        })
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    history_required = os.path.exists(os.path.join(repo, ".git"))
+    if history_required and (not history_scanned or history_truncated):
+        reason = "Git history scan truncated" if history_truncated else "Git history scan unavailable"
+        findings.append({
+            "file": ".git",
+            "pattern": reason,
+            "line": 1,
+            "source": "git-history",
+        })
+    return {
+        "clean": len(findings) == 0,
+        "findings": findings,
+        "history_required": history_required,
+        "history_scanned": history_scanned,
+        "history_truncated": history_truncated,
+    }
 
 
 def check_checklist(repo: str) -> dict:

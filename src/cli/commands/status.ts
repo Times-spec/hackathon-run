@@ -6,6 +6,8 @@ import { join, resolve } from 'node:path';
 import { readSession } from '../../harness/session.js';
 import { readSprint } from '../../harness/sprint.js';
 import { readTraces } from '../../harness/trace.js';
+import { stageCompletion, type DeliveryStateFile } from '../../harness/lifecycle.js';
+import { readState } from '../../harness/state.js';
 import { c } from '../lib/colors.js';
 import { log } from '../lib/logger.js';
 
@@ -48,6 +50,8 @@ interface RuntimeSummary {
 
 interface FileSummary {
   present: boolean;
+  complete: boolean;
+  incompleteReasons: string[];
   size: number;
   age: string | null;
   generatedAt: string | null;
@@ -67,7 +71,7 @@ const STAGE_ORDER: LifecycleStage[] = [
 ];
 const NEXT_SUGGESTION: Record<LifecycleStage, string | null> = {
   empty: 'hackathon init then hackathon run scope-knife',
-  scoping: 'hackathon run fast-verify on the demo_path steps',
+  scoping: 'hackathon run scope-knife and complete plan.json with a KEEP demo path',
   verifying: 'hackathon run fast-verify, then hackathon run demo-coach',
   demoing: 'hackathon run judge-sim',
   judging: 'address the fix_now list from judge-sim, then hackathon run ship-pack',
@@ -167,12 +171,12 @@ function summarize(file: FileName, raw: unknown): string[] {
 }
 
 function stageFor(files: Partial<Record<FileName, FileSummary>>): LifecycleStage {
-  if (!files['plan.json']?.present) return 'empty';
-  if (!files['verify.json']?.present) return 'scoping';
-  if (!files['demo.json']?.present) return 'verifying';
-  if (!files['review.json']?.present) return 'demoing';
-  if (!files['ship.json']?.present) return 'judging';
-  return 'shipping';
+  if (!files['plan.json']?.complete) return 'scoping';
+  if (!files['verify.json']?.complete) return 'verifying';
+  if (!files['demo.json']?.complete) return 'demoing';
+  if (!files['review.json']?.complete) return 'judging';
+  if (!files['ship.json']?.complete) return 'shipping';
+  return 'complete';
 }
 
 function readJson(path: string): unknown | null {
@@ -271,7 +275,15 @@ export function status(opts: { cwd: string; json?: boolean }): number {
   for (const f of STATE_FILES) {
     const full = join(stateDir, f);
     if (!existsSync(full)) {
-      files[f] = { present: false, size: 0, age: null, generatedAt: null, highlights: [] };
+      files[f] = {
+        present: false,
+        complete: false,
+        incompleteReasons: ['state file is missing'],
+        size: 0,
+        age: null,
+        generatedAt: null,
+        highlights: [],
+      };
       continue;
     }
     let stat;
@@ -281,6 +293,13 @@ export function status(opts: { cwd: string; json?: boolean }): number {
       continue;
     }
     const data = readJson(full);
+    let schemaError: string | null = null;
+    try {
+      readState({ repoRoot: cwd, file: f });
+    } catch (error) {
+      schemaError = error instanceof Error ? error.message.split('\n')[0] : 'schema validation failed';
+      warnings.push(`${f}: ${schemaError}`);
+    }
     let generatedAt: string | null = null;
     if (data && typeof data === 'object') {
       const ts = (data as Record<string, unknown>).generated_at;
@@ -290,8 +309,13 @@ export function status(opts: { cwd: string; json?: boolean }): number {
       }
     }
     if (!generatedAt) warnings.push(f + ': missing generated_at / started_at timestamp');
+    const completion = schemaError
+      ? { complete: false, reasons: [schemaError] }
+      : stageCompletion(f as DeliveryStateFile, data);
     files[f] = {
       present: true,
+      complete: completion.complete,
+      incompleteReasons: completion.reasons,
       size: stat.size,
       age: ageString(generatedAt),
       generatedAt,
@@ -336,8 +360,12 @@ export function status(opts: { cwd: string; json?: boolean }): number {
       continue;
     }
     const age = info.age ? c.dim(info.age) : c.gray('no timestamp');
-    console.log('  ' + c.green(f.padEnd(14)) + ' ' + age);
+    const color = info.complete ? c.green : c.yellow;
+    console.log('  ' + color(f.padEnd(14)) + ' ' + age);
     for (const line of info.highlights) console.log('    ' + c.dim('\u2022 ' + line));
+    for (const reason of info.incompleteReasons) {
+      console.log('    ' + c.yellow('\u2022 incomplete: ' + reason));
+    }
   }
   if (runtime.sprint) {
     console.log(

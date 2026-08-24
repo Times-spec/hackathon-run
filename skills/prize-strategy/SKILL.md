@@ -50,9 +50,12 @@ Where:
 - `stack_match` = 1 if any stack element matches any criteria word, 0 otherwise.
 - `team_fit` = bonus if team_skills contains common winning tools for the prize (LLMs/transformers for ai-use, etc.).
 
-### 2. Rank and emit target
+### 2. Apply feasibility and rank
 
-The highest fit_score wins. Emit a one-line rationale citing the top 3 scoring features and the time needed to reposition.
+Compute `selection_score = 0.70 * fit_score + 0.20 * time_feasibility + 0.10 * demo_feasibility`.
+`estimated_minutes` and `demo_minutes` on a prize drive the two feasibility
+terms; missing values use the supplied budgets. A name in `previous_prizes` is
+ineligible while another prize exists. Rank by `selection_score`, then weight.
 
 ### 3. Emit positioning notes
 
@@ -77,7 +80,7 @@ Files written:
 ## Acceptance criteria
 
 - [ ] Exactly one `target_prize` is named.
-- [ ] `target_prize.fit_score` is the highest among all prizes.
+- [ ] `target_prize.selection_score` is the highest eligible delivery-adjusted score.
 - [ ] Positioning notes include at least 3 concrete actions.
 - [ ] Anti-targets are named with one reason each.
 - [ ] Score per prize is reproducible (deterministic, no RNG).

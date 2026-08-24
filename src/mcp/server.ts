@@ -39,6 +39,7 @@ import { evalStatus } from '../cli/commands/eval.js';
 import { trace } from '../cli/commands/trace.js';
 import { runChain } from '../cli/commands/run.js';
 import { skills as skillsCommand } from '../cli/commands/skills.js';
+import { defaultSchemaPath, readState, writeState } from '../harness/state.js';
 
 // Resolve the package version once at startup. Falls back to '0.0.0' if package.json
 // is unreachable (e.g. when the package is installed globally and bundled differently).
@@ -217,6 +218,7 @@ const TOOLS: ToolDef[] = [
       type: 'object',
       properties: {
         feature: { type: 'string', description: 'feature name from plan.json' },
+        generator: { type: 'string', description: 'identity of the implementing agent' },
         name: { type: 'string', description: 'sprint name' },
         goal: { type: 'string', description: 'sprint goal' },
         minutes: { type: 'number', description: 'time budget in minutes' },
@@ -569,6 +571,7 @@ async function toolCall(name: string, args: Record<string, unknown>): Promise<un
           subcommand: 'new',
           cwd: String(args.cwd ?? cwd),
           feature: args.feature ? String(args.feature) : undefined,
+          generator: args.generator ? String(args.generator) : undefined,
           name: args.name ? String(args.name) : undefined,
           goal: args.goal ? String(args.goal) : undefined,
           minutes: args.minutes != null ? Number(args.minutes) : undefined,
@@ -620,8 +623,15 @@ async function toolCall(name: string, args: Record<string, unknown>): Promise<un
     case 'apply_skill_advice': {
       const stateFile = String(args.state_file ?? '');
       if (!stateFile) throw new Error('state_file is required');
-      const payload = (args.payload ?? {}) as Record<string, unknown>;
-      const merge = Boolean(args.merge);
+      if (args.merge !== undefined && typeof args.merge !== 'boolean') {
+        throw new Error('merge must be a boolean');
+      }
+      const rawPayload = args.payload;
+      if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+        throw new Error('payload must be an object');
+      }
+      const payload = rawPayload as Record<string, unknown>;
+      const merge = args.merge === true;
       const repoRoot = String(args.cwd ?? cwd);
       return applySkillAdvice(stateFile, payload, merge, repoRoot);
     }
@@ -825,15 +835,8 @@ function applySkillAdvice(
   if (!allowed.includes(stateFile)) {
     throw new Error('state_file must be one of ' + allowed.join(', ') + '; got ' + stateFile);
   }
-  const schemaPath = join(
-    __dirname,
-    '..',
-    '..',
-    'src',
-    'state',
-    'schemas',
-    stateFile + '.schema.json',
-  );
+  const file = stateFile + '.json';
+  const schemaPath = defaultSchemaPath(repoRoot, file);
   if (!existsSync(schemaPath)) {
     throw new Error('schema not found at ' + schemaPath);
   }
@@ -841,14 +844,18 @@ function applySkillAdvice(
   const schema = JSON.parse(readFileSync(schemaPath, 'utf8'));
 
   const targetPath = join(repoRoot, '.hackathon', 'state', stateFile + '.json');
+  if (existsSync(targetPath) && !merge) {
+    throw new Error(
+      `${stateFile}.json already exists; pass merge=true to update it without replacing the whole state`,
+    );
+  }
   let final = payload;
   if (merge && existsSync(targetPath)) {
-    const existing = JSON.parse(readFileSync(targetPath, 'utf8'));
+    const existing = readState<Record<string, unknown>>({ repoRoot, file });
+    if (!existing) throw new Error(`cannot merge: ${stateFile}.json could not be read`);
     final = deepMerge(existing, payload);
   }
-  const dir = dirname(targetPath);
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-  writeFileSync(targetPath, JSON.stringify(final, null, 2) + '\n');
+  writeState({ repoRoot, file, data: final, schema: schemaPath });
   return { wrote: targetPath, bytes: statSync(targetPath).size, schema: schema.title ?? stateFile };
 }
 

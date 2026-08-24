@@ -128,9 +128,23 @@ program
   .description('Guided end-to-end pipeline (scope -> verify -> demo -> judge -> ship)')
   .option('--json', 'machine-readable plan')
   .option('--execute', 'actually run the python scripts for each remaining stage')
+  .option('--demo-goal <text>', 'one-sentence outcome shown to judges')
+  .option('--time-remaining <minutes>', 'minutes remaining for scope decisions', Number)
+  .option('--verify-command <command>', 'command that must exit successfully')
+  .option('--duration <seconds>', 'demo duration: 30, 60, or 90', Number)
   .option('-C, --cwd <path>', 'use a different working directory', process.cwd())
   .action((opts) =>
-    process.exit(flow({ cwd: opts.cwd, json: Boolean(opts.json), execute: Boolean(opts.execute) })),
+    process.exit(
+      flow({
+        cwd: opts.cwd,
+        json: Boolean(opts.json),
+        execute: Boolean(opts.execute),
+        demoGoal: opts.demoGoal,
+        timeRemaining: opts.timeRemaining,
+        verifyCommand: opts.verifyCommand,
+        duration: opts.duration,
+      }),
+    ),
   );
 
 program
@@ -228,6 +242,7 @@ sprintCmd
   .option('--name <name>', 'sprint name')
   .option('--goal <goal>', 'sprint goal')
   .option('--feature <name>', 'feature name from plan.json')
+  .option('--generator <name>', 'identity of the agent implementing this sprint')
   .option('--minutes <n>', 'time budget in minutes', parseInt)
   .option('--max-iterations <n>', 'generator/evaluator iteration cap', parseInt)
   .option('-f, --force', 'overwrite an existing active sprint')
@@ -240,6 +255,7 @@ sprintCmd
         name: opts.name,
         goal: opts.goal,
         feature: opts.feature,
+        generator: opts.generator,
         minutes: opts.minutes,
         maxIterations: opts.maxIterations,
         force: opts.force,

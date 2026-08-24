@@ -167,6 +167,36 @@ describe('matchSkill', () => {
     assert.equal(r.fallback, true);
   });
 
+  it('routes Chinese scope-cutting intent without an embedding backend', () => {
+    const skills = [
+      mk('scope-knife', 'Force a KEEP, CUT, or DEFER decision for every feature', ''),
+      mk('ship-pack', 'Audit and package a submission without leaked secrets', ''),
+    ];
+    const r = matchSkill('帮我砍掉不重要的功能，只保留最小可行版本', skills);
+    assert.equal(r.skill?.frontmatter.name, 'scope-knife');
+    assert.equal(r.fallback, true);
+  });
+
+  it('routes Chinese submission and secret-audit intent', () => {
+    const skills = [
+      mk('scope-knife', 'Force a KEEP, CUT, or DEFER decision for every feature', ''),
+      mk('ship-pack', 'Audit and package a submission without leaked secrets', ''),
+    ];
+    const r = matchSkill('提交之前检查有没有密钥泄露，然后打包', skills);
+    assert.equal(r.skill?.frontmatter.name, 'ship-pack');
+    assert.equal(r.fallback, true);
+  });
+
+  it('lets an explicit Chinese intent win even when the utterance also contains an English token', () => {
+    const skills = [
+      mk('fast-verify', 'Test and verify that the demo works', ''),
+      mk('judge-sim', 'Review and score the project like judges', ''),
+      mk('stack-picker', 'Choose a tech stack and framework', ''),
+    ];
+    assert.equal(matchSkill('test 技术栈选型', skills).skill?.frontmatter.name, 'stack-picker');
+    assert.equal(matchSkill('review 技术栈选型', skills).skill?.frontmatter.name, 'stack-picker');
+  });
+
   it('still returns null for gibberish after synonym fallback', () => {
     const skills = [mk('alpha', 'do alpha things', 'alpha only')];
     const r = matchSkill('zzz qqq xxx', skills);

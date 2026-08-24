@@ -36,7 +36,8 @@ describe("time-box compute.py v1.2.1.5 upgrade", () => {
   it("checks minimum-viable-demo feasibility against --demo-target-minutes", () => {
     assert.match(script, /--demo-target-minutes/);
     assert.match(script, /minimum_viable_demo_feasible/);
-    assert.match(script, /mvd_feasible = future_mins >= args\.demo_target_minutes/);
+    assert.match(script, /demo_budget\s*=\s*next/);
+    assert.match(script, /mvd_feasible\s*=\s*demo_budget\s*>=\s*args\.demo_target_minutes/);
   });
 
   it("supports --demo-at HH:MM wall-clock deadline", () => {

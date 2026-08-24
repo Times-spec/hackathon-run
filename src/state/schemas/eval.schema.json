@@ -41,6 +41,7 @@
                   "enum": ["command", "url", "test", "browser", "manual", "log"]
                 },
                 "value": { "type": "string", "minLength": 1 },
+                "replay_command": { "type": "string", "minLength": 1 },
                 "at": { "type": "string", "format": "date-time" }
               }
             }
@@ -61,14 +62,15 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["id", "name", "description", "weight", "threshold"],
+            "required": ["id", "name", "description", "weight", "threshold", "score"],
             "additionalProperties": false,
             "properties": {
               "id": { "type": "string", "minLength": 1 },
               "name": { "type": "string", "minLength": 1 },
               "description": { "type": "string", "minLength": 1 },
               "weight": { "type": "number", "minimum": 0 },
-              "threshold": { "type": "number", "minimum": 0, "maximum": 5 }
+              "threshold": { "type": "number", "minimum": 0, "maximum": 5 },
+              "score": { "type": "number", "minimum": 0, "maximum": 5 }
             }
           }
         }

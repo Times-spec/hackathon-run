@@ -370,7 +370,7 @@ sequenceDiagram
 | Eval       | `hackathon eval`                                            | weighted rubric score + strategy summary                   |
 | Guard      | `hackathon guard stop/clear/steer/status`                   | `AGENT_STOP`, `STEER.md`                                   |
 | Verify     | `hackathon run fast-verify`                                 | `verify.json`                                              |
-| Ship       | `hackathon flow --execute`                                  | `demo.json`, `review.json`, `ship.json`                    |
+| Ship       | `hackathon flow --execute --demo-goal ... --time-remaining ... --verify-command ...` | `plan.json` through `ship.json` |
 | Observe    | `hackathon trace` / `hackathon replay` / `hackathon report` | `events.jsonl` + report                                    |
 
 | Role          | Responsibility                                                                                                     | Must not do                                                      |
@@ -397,7 +397,7 @@ The harness runtime turns those roles into durable artifacts:
 hackathon init
 hackathon run scope-knife --demo-goal "sign up + save note" --time-remaining 240 --apply
 hackathon resume
-hackathon sprint new --feature Auth
+hackathon sprint new --feature Auth --generator generator-a
 hackathon sprint approve
 
 # Generator builds Auth against the contract, then:
@@ -406,12 +406,17 @@ hackathon sprint review
 # Evaluator fills .hackathon/state/eval.json with evidence and feedback, then:
 hackathon sprint accept
 hackathon trace
-hackathon flow --execute
+hackathon flow --execute \
+  --demo-goal "sign up + save note" \
+  --time-remaining 240 \
+  --verify-command "npm test" \
+  --duration 60
 ```
 
-`sprint accept` applies the evaluator verdict: a passing eval flips the
-feature to `passes: true` and records evidence; a failing eval writes feedback
-back to `session.json` for the next generator iteration.
+`sprint accept` replays command/test evidence before applying a verdict. PASS
+also requires a declared evaluator distinct from the generator, criterion and
+rubric scores above immutable thresholds, and machine-checkable evidence.
+A failing gate writes feedback back to `session.json` for the next iteration.
 
 Cost and time are first-class gates. Set them when creating a sprint:
 

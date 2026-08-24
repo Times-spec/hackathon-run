@@ -25,7 +25,7 @@ Required:
 
 - `time_remaining_minutes`: integer >= 0
 - `team_size`: integer >= 1
-- `current_stage`: one of `idea | scope | build | verify | demo | ship`
+- `current_stage`: one of `build | verify | demo | ship`
 
 Optional:
 
@@ -66,8 +66,11 @@ For each remaining stage, emit one checkpoint:
 
 ### 4. Detect slip
 
-If `current_stage = build` and `stage_progress < (elapsed / stage_budget)`,
-flag `slipping: true` and recommend a CUT pass via scope-knife.
+If `current_stage = build`, burn rate has crossed `burn_rate_threshold`, and
+`stage_progress < (elapsed / stage_budget)`, flag `slipping: true`. Recovery
+uses projected total consumption from current progress, not only time already
+spent. MVD feasibility compares `demo_target_minutes` to the demo stage's own
+allocation rather than the sum of unrelated stages.
 
 ## Helper
 
@@ -101,6 +104,7 @@ Files written:
 - [ ] Per-person allocation is at least 30 minutes, OR a warning is emitted.
 - [ ] Each remaining stage has an exit criterion and an alarm.
 - [ ] Slipping flag fires when actual progress < expected.
+- [ ] MVD is feasible only when the demo stage itself has enough minutes.
 
 ## Failure modes
 

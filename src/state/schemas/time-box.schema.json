@@ -2,89 +2,64 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://maga2010.github.io/hackathon-run/schemas/time-box.schema.json",
   "title": "Hackathon Time-Box",
-  "description": "Output of time-box. Allocates remaining minutes to each pipeline stage and emits checkpoints.",
+  "description": "Output of time-box. Allocates the remaining clock from the current stage and records burn-rate alarms.",
   "type": "object",
-  "required": [
-    "version",
-    "generated_at",
-    "time_remaining_minutes",
-    "team_size",
-    "current_stage",
-    "schedule"
-  ],
+  "required": ["version", "generated_at", "time_remaining_minutes", "team_size", "current_stage", "stage_progress", "burn_rate", "burn_rate_threshold", "demo_target_minutes", "minimum_viable_demo_feasible", "slipping", "schedule", "alarms", "recovery"],
   "additionalProperties": false,
   "properties": {
-    "version": {
-      "const": "1.0"
-    },
-    "generated_at": {
-      "type": "string",
-      "format": "date-time"
-    },
-    "time_remaining_minutes": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "buffer_minutes": {
-      "type": "integer",
-      "minimum": 0
-    },
-    "team_size": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "current_stage": {
-      "enum": ["idea", "scope", "build", "verify", "demo", "ship"]
-    },
-    "stage_progress": {
-      "type": "number",
-      "minimum": 0,
-      "maximum": 1
-    },
+    "version": { "const": "1.0" },
+    "generated_at": { "type": "string", "format": "date-time" },
+    "time_remaining_minutes": { "type": "integer", "minimum": 0 },
+    "team_size": { "type": "integer", "minimum": 1 },
+    "current_stage": { "enum": ["build", "verify", "demo", "ship"] },
+    "stage_progress": { "type": "number", "minimum": 0, "maximum": 1 },
+    "burn_rate": { "type": ["number", "null"], "minimum": 0 },
+    "burn_rate_threshold": { "type": "number", "minimum": 0 },
+    "demo_target_minutes": { "type": "integer", "minimum": 0 },
+    "minimum_viable_demo_feasible": { "type": "boolean" },
+    "slipping": { "type": "boolean" },
     "schedule": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
-        "required": [
-          "stage",
-          "start_in_minutes",
-          "duration_minutes",
-          "exit_criteria",
-          "alarm_at_minutes"
-        ],
+        "required": ["stage", "starts_at_minute", "ends_at_minute", "alarms_at_minute", "per_person_minutes", "exit_criteria"],
         "additionalProperties": false,
         "properties": {
-          "stage": {
-            "enum": ["idea", "scope", "build", "verify", "demo", "ship"]
-          },
-          "start_in_minutes": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "duration_minutes": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "per_person_minutes": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "exit_criteria": {
-            "type": "string",
-            "minLength": 1
-          },
-          "alarm_at_minutes": {
-            "type": "integer",
-            "minimum": 0
-          }
+          "stage": { "enum": ["build", "verify", "demo", "ship"] },
+          "starts_at_minute": { "type": "integer", "minimum": 0 },
+          "ends_at_minute": { "type": "integer", "minimum": 0 },
+          "alarms_at_minute": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "integer", "minimum": 0 } },
+          "per_person_minutes": { "type": "integer", "minimum": 0 },
+          "exit_criteria": { "type": "string", "minLength": 1 }
         }
       }
     },
-    "slipping": {
-      "type": "boolean"
+    "alarms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["stage", "threshold", "at_minute", "severity"],
+        "additionalProperties": false,
+        "properties": {
+          "stage": { "enum": ["build", "verify", "demo", "ship"] },
+          "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+          "at_minute": { "type": "integer", "minimum": 0 },
+          "severity": { "enum": ["soft", "firm", "hard"] }
+        }
+      }
     },
-    "warning": {
-      "type": "string"
+    "recovery": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["deficit_minutes", "cut_from_verify", "cut_from_demo", "cut_from_ship_buffer", "rationale"],
+      "properties": {
+        "deficit_minutes": { "type": "integer", "minimum": 0 },
+        "cut_from_verify": { "type": "integer", "minimum": 0 },
+        "cut_from_demo": { "type": "integer", "minimum": 0 },
+        "cut_from_ship_buffer": { "type": "integer", "minimum": 0 },
+        "rationale": { "type": "string", "minLength": 1 }
+      }
     }
   }
 }

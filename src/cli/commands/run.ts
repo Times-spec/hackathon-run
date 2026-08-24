@@ -143,6 +143,7 @@ export function buildSkeleton(stateFile: string, opts: RunOptions): unknown {
             deduction_reason: '(fill in)',
             judge_questions: ['?', '?'],
             improvements: [],
+            evidence: ['(fill in)'],
           },
           {
             name: 'originality',
@@ -150,6 +151,7 @@ export function buildSkeleton(stateFile: string, opts: RunOptions): unknown {
             deduction_reason: '(fill in)',
             judge_questions: ['?', '?'],
             improvements: [],
+            evidence: ['(fill in)'],
           },
           {
             name: 'completeness',
@@ -157,6 +159,7 @@ export function buildSkeleton(stateFile: string, opts: RunOptions): unknown {
             deduction_reason: '(fill in)',
             judge_questions: ['?', '?'],
             improvements: [],
+            evidence: ['(fill in)'],
           },
           {
             name: 'technical_depth',
@@ -164,6 +167,7 @@ export function buildSkeleton(stateFile: string, opts: RunOptions): unknown {
             deduction_reason: '(fill in)',
             judge_questions: ['?', '?'],
             improvements: [],
+            evidence: ['(fill in)'],
           },
           {
             name: 'demo_quality',
@@ -171,6 +175,7 @@ export function buildSkeleton(stateFile: string, opts: RunOptions): unknown {
             deduction_reason: '(fill in)',
             judge_questions: ['?', '?'],
             improvements: [],
+            evidence: ['(fill in)'],
           },
           {
             name: 'business_value',
@@ -178,6 +183,7 @@ export function buildSkeleton(stateFile: string, opts: RunOptions): unknown {
             deduction_reason: '(fill in)',
             judge_questions: ['?', '?'],
             improvements: [],
+            evidence: ['(fill in)'],
           },
           {
             name: 'submission_readiness',
@@ -185,6 +191,7 @@ export function buildSkeleton(stateFile: string, opts: RunOptions): unknown {
             deduction_reason: '(fill in)',
             judge_questions: ['?', '?'],
             improvements: [],
+            evidence: ['(fill in)'],
           },
         ],
         overall: 0,
@@ -195,7 +202,13 @@ export function buildSkeleton(stateFile: string, opts: RunOptions): unknown {
         version: '1.0',
         generated_at: now,
         readme: { present: [], missing: [] },
-        secret_scan: { clean: true, findings: [] },
+        secret_scan: {
+          clean: true,
+          findings: [],
+          history_required: false,
+          history_scanned: false,
+          history_truncated: false,
+        },
         checklist: { passed: [], failed: [] },
         reproducible: { ok: true, reason: '' },
         packaging_command: 'echo "fill in the tar command"',
@@ -216,7 +229,28 @@ export function buildSkeleton(stateFile: string, opts: RunOptions): unknown {
         time_remaining_minutes: tr,
         team_size: team,
         current_stage: 'build',
-        schedule: [],
+        stage_progress: 0,
+        burn_rate: 0,
+        burn_rate_threshold: 0.8,
+        demo_target_minutes: 60,
+        minimum_viable_demo_feasible: false,
+        slipping: false,
+        schedule: [
+          {
+            stage: 'build',
+            starts_at_minute: 0,
+            ends_at_minute: 0,
+            alarms_at_minute: [0, 0, 0],
+            per_person_minutes: 0,
+            exit_criteria: '(fill in)',
+          },
+        ],
+        alarms: [
+          { stage: 'build', threshold: 0.5, at_minute: 0, severity: 'soft' },
+          { stage: 'build', threshold: 0.8, at_minute: 0, severity: 'firm' },
+          { stage: 'build', threshold: 1, at_minute: 0, severity: 'hard' },
+        ],
+        recovery: null,
       };
     case 'stack.json':
       return {

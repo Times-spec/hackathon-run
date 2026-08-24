@@ -41,7 +41,7 @@ describe('v0.4.0 example projects', () => {
       );
       assert.equal(r.status, 0, r.stdout + r.stderr);
       const json = JSON.parse(r.stdout);
-      assert.equal(json.lifecycle, 'scoping');
+      assert.equal(json.lifecycle, 'verifying');
       assert.ok(json.files['plan.json']);
       assert.ok(json.files['plan.json'].present);
       assert.ok(json.files['plan.json'].highlights.length > 0);

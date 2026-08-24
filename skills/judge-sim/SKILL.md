@@ -59,6 +59,12 @@ Each dimension: 0 (catastrophic) to 5 (excellent).
 - `deduction_reason`: one line why not higher
 - `judge_questions`: 2–3 likely questions
 - `improvements`: 1–3 concrete actions
+- `evidence`: observable state or repository signals used for the score
+
+The local scorer derives originality, technical depth, business value, and
+submission readiness from README markers, code/test counts, documented
+tradeoffs, dependency manifests, and environment documentation. It does not
+assign an unexplained neutral default.
 
 ### 3. Compute fix priorities
 
@@ -85,6 +91,7 @@ Files written:
 - [ ] Provides per-dimension score (0-5).
 - [ ] Provides deduction_reason per dimension.
 - [ ] Provides improvement suggestions per dimension.
+- [ ] Records at least one observable evidence item per dimension.
 - [ ] Distinguishes FIX_NOW / FIX_LAST_10MIN / DO_NOT_TOUCH.
 - [ ] Caps dimensions at 3 when verify status is fail.
 - [ ] Outputs a single overall score (mean).

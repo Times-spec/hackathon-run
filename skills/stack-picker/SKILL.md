@@ -41,17 +41,23 @@ For each entry in the candidate table, the stack is viable iff:
 
 - All required team skills are present in `team_skills`, OR
 - The team has at least one generalist (`javascript` + `python` both count)
+- It supports every service named by `must_integrate`.
 
 ### 2. Score each viable stack
 
-`score = skill_match * 3 + speed * 2 + prize_fit * 2 - setup_cost`
+`score = skill_match * 3 + speed * 2 + prize_fit * 2 + integration_fit * 2 + time_feasibility * 2 - setup_cost`
 
 | Component     | Range | Definition                                             |
 | ------------- | ----- | ------------------------------------------------------ |
 | `skill_match` | 0 – 1 | fraction of required skills the team has               |
 | `speed`       | 0 – 1 | how fast a competent team can hit MVP (<= 1h = 1.0)    |
 | `prize_fit`   | 0 – 1 | match between stack and `prize_category`               |
+| `integration_fit` | 0 – 1 | required service is in the stack's known integrations |
+| `time_feasibility` | 0 – 1 | remaining time divided by team-adjusted bootstrap time |
 | `setup_cost`  | 0 – 3 | minutes to a hello-world (0 for browser, 3 for native) |
+
+`team_size` reduces effective bootstrap time only up to the number of matched
+required skills, so adding people cannot create fictional parallelism.
 
 ### 3. Recommend top 1 + runners-up
 
@@ -100,7 +106,7 @@ Files written:
 | -------------------------------- | ----------------------------------------------- |
 | No viable stacks                 | Refuse; suggest adding a generalist to the team |
 | `team_skills` empty              | Refuse; ask the user for at least one skill     |
-| `must_integrate` has unknown API | Warn; suggest a 30-min spike first              |
+| `must_integrate` has unknown API | Refuse; suggest a 30-min integration spike      |
 | Two stacks tie                   | Prefer the one with lower `setup_cost`          |
 
 ## Trigger phrases (for agent intent matching)

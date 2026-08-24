@@ -43,7 +43,11 @@ For each of the following, mark present / missing:
 
 ### 2. Secret scan
 
-Walk the repo (excluding `node_modules`, `.git`, `dist`, `build`, `.hackathon`).
+Walk the working tree (excluding generated/vendor directories), then scan added
+lines across all reachable Git commits. The history scan is bounded to 10
+seconds and 5 MB and reports `history_required`, `history_scanned`, and
+`history_truncated` explicitly. A required scan that fails or truncates is not
+clean; a directory with no Git metadata records `history_required: false`.
 
 Search for:
 
@@ -90,7 +94,7 @@ Files written:
 
 ## Acceptance criteria
 
-- [ ] Checks for secret leaks (fails if any found).
+- [ ] Checks the working tree and reachable Git history for secret leaks (fails if any found).
 - [ ] Checks README for required sections.
 - [ ] Checks run steps are documented.
 - [ ] Checks submission checklist items.

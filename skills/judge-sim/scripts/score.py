@@ -69,6 +69,8 @@ DEFAULT_QUESTIONS = {
 
 JUDGE_BACKEND_ENV = "HACKATHON_JUDGE_BACKEND"
 JUDGE_TIMEOUT_ENV = "HACKATHON_JUDGE_TIMEOUT_SECONDS"
+CODE_EXTENSIONS = (".py", ".js", ".ts", ".tsx", ".jsx", ".go", ".rs", ".java", ".c", ".cpp")
+SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "dist", "build", ".hackathon"}
 
 
 def read_state(path: str) -> dict | None:
@@ -80,81 +82,165 @@ def read_state(path: str) -> dict | None:
         return None
 
 
+def repository_signals(repo: str) -> dict:
+    readme_path = next(
+        (os.path.join(repo, name) for name in ("README.md", "README.rst", "README.txt")
+         if os.path.exists(os.path.join(repo, name))),
+        None,
+    )
+    readme = ""
+    if readme_path:
+        readme = open(readme_path, encoding="utf-8", errors="ignore").read().lower()
+    code_files = 0
+    test_files = 0
+    for root, dirs, files in os.walk(repo):
+        dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+        for filename in files:
+            if filename.endswith(CODE_EXTENSIONS):
+                code_files += 1
+                path = os.path.join(root, filename).lower()
+                if "test" in filename.lower() or "spec" in filename.lower() or "tests" in path:
+                    test_files += 1
+    originality_markers = sum(
+        marker in readme
+        for marker in ("unlike ", "novel", "differentiator", "different from", "独特", "不同于")
+    )
+    target_user_markers = sum(
+        marker in readme
+        for marker in ("target user", "target users", "customer", "for students", "for developers", "目标用户")
+    )
+    value_markers = sum(
+        marker in readme
+        for marker in ("pay", "revenue", "saves ", "save time", "market", "value", "付费", "节省")
+    )
+    architecture_markers = sum(
+        marker in readme for marker in ("architecture", "tradeoff", "trade-off", "adr", "架构", "取舍")
+    )
+    dependency_manifest = any(
+        os.path.exists(os.path.join(repo, name))
+        for name in ("package.json", "pyproject.toml", "requirements.txt", "Cargo.toml", "go.mod")
+    )
+    return {
+        "readme": bool(readme_path),
+        "code_files": code_files,
+        "test_files": test_files,
+        "originality_markers": originality_markers,
+        "target_user_markers": target_user_markers,
+        "value_markers": value_markers,
+        "architecture_markers": architecture_markers,
+        "dependency_manifest": dependency_manifest,
+        "env_docs": os.path.exists(os.path.join(repo, ".env.example")),
+    }
 def heuristic_score(dim: str, plan: dict | None, demo: dict | None,
-                    verify: dict | None) -> tuple[int, str, list[str], list[str]]:
-    """Return (score, deduction_reason, judge_questions, improvements)."""
-    # Sensible default score that the user can adjust interactively.
+                    verify: dict | None, signals: dict) -> tuple[int, str, list[str], list[str], list[str]]:
+    """Return an evidence-derived score and its observable inputs."""
     score = 3
     deduction = ""
     questions: list[str] = []
     improvements: list[str] = []
+    evidence: list[str] = []
 
     if dim == "problem_clarity":
         if demo and demo.get("one_liner"):
             ol = demo["one_liner"]
+            evidence.append(f"demo.one_liner word_count={len(ol.split())}")
             if len(ol.split()) <= 12:
                 score = 4
             else:
                 deduction = "One-liner is too long; tightens poorly."
                 improvements.append("Shorten the one-liner to <= 12 words.")
         else:
+            score = 1
+            evidence.append("demo.one_liner missing")
             deduction = "No one-liner in demo.json; judges will guess the pain."
             questions.append("What problem does this solve and for whom?")
             improvements.append("Run demo-coach and capture a one-liner.")
         questions.append("Who is the target user?")
 
     elif dim == "originality":
-        score = 3
-        deduction = "Cannot score without code review; default 3."
-        improvements.append("Add a single sentence: 'Unlike X, we Y.'")
+        markers = signals["originality_markers"]
+        score = 4 if markers >= 1 else 1
+        evidence.append(f"README originality markers={markers}")
+        deduction = "README states a concrete differentiator." if markers else "No observable differentiator in README."
+        if not markers:
+            improvements.append("Add a single sentence: 'Unlike X, we Y.'")
         questions.append("What is novel compared to existing solutions?")
 
     elif dim == "completeness":
         if verify and verify.get("status") == "fail":
+            evidence.append("verify.status=fail")
             score = 1
             deduction = "verify.json last status is fail; the demo path is broken."
             improvements.append("Run fast-verify and fix the first failure.")
             questions.append("Does the demo actually run end-to-end?")
         elif verify and verify.get("status") == "pass":
+            evidence.append("verify.status=pass")
             score = 4
             deduction = "Demo path runs; minor gaps remain."
         else:
+            evidence.append("verify.json missing or non-final")
             score = 2
             deduction = "No verify.json present; completeness is unproven."
             improvements.append("Run fast-verify to record a clean run.")
             questions.append("Did you run the demo from a clean clone?")
 
     elif dim == "technical_depth":
-        score = 3
-        deduction = "Heuristic default; reviewer should adjust."
+        code_files = signals["code_files"]
+        test_files = signals["test_files"]
+        architecture = signals["architecture_markers"]
+        if code_files >= 5 and test_files >= 1 and architecture >= 1:
+            score = 4
+            deduction = "Repository has implementation breadth, tests, and an explained tradeoff."
+        elif code_files >= 2 or test_files >= 1:
+            score = 3
+            deduction = "Some implementation evidence exists, but depth is weakly documented."
+        else:
+            score = 1
+            deduction = "Little observable implementation or test evidence."
+        evidence.append(f"code_files={code_files}; test_files={test_files}; architecture_markers={architecture}")
         questions.append("What was the hardest engineering decision?")
-        improvements.append("Be ready to explain one non-obvious technical choice in 60 seconds.")
+        if architecture < 1:
+            improvements.append("Document one non-obvious technical choice and tradeoff.")
 
     elif dim == "demo_quality":
         if demo and demo.get("steps"):
+            evidence.append(f"demo.steps={len(demo['steps'])}")
             score = 4
             deduction = "demo.json present; rehearse before submission."
             improvements.append("Time the demo with a stopwatch; aim for <= stated budget.")
         else:
+            evidence.append("demo.steps missing")
             score = 2
             deduction = "No demo.json; pitch is improvised."
             improvements.append("Run demo-coach before the final hour.")
             questions.append("Can you summarize what you built in 30 seconds?")
 
     elif dim == "business_value":
-        score = 3
-        deduction = "Cannot score without user interviews; default 3."
+        users = signals["target_user_markers"]
+        value = signals["value_markers"]
+        score = 4 if users and value else 2 if users or value else 1
+        evidence.append(f"README target_user_markers={users}; value_markers={value}")
+        deduction = (
+            "README names both a target user and measurable/economic value."
+            if users and value else "Target user or value evidence is missing from README."
+        )
         questions.append("Who would pay for this and why?")
-        improvements.append("Add one sentence: 'Our beachhead user is X.'")
+        if not (users and value):
+            improvements.append("Name a beachhead user and one measurable outcome.")
 
     elif dim == "submission_readiness":
-        score = 2
-        deduction = "Heuristic; run ship-pack to verify."
-        improvements.append("Run ship-pack before submission.")
+        indicators = [signals["readme"], signals["dependency_manifest"], signals["env_docs"]]
+        score = 1 + sum(bool(x) for x in indicators)
+        evidence.append(
+            f"README={signals['readme']}; dependency_manifest={signals['dependency_manifest']}; env_docs={signals['env_docs']}"
+        )
+        deduction = "Submission files found." if score >= 3 else "Submission documentation is incomplete."
+        if score < 4:
+            improvements.append("Run ship-pack and fill missing README/dependency/environment docs.")
         questions.append("Can a stranger clone and run your project in 5 minutes?")
 
     questions = pad_questions(dim, questions)
-    return score, deduction, questions, improvements
+    return score, deduction, questions, improvements, evidence
 
 
 def pad_questions(dim: str, questions: list[str]) -> list[str]:
@@ -254,6 +340,7 @@ def remote_judge(backend: str, plan: dict | None, demo: dict | None,
                 [str(q) for q in d.get("judge_questions", [])],
             ),
             "improvements": [str(i) for i in d.get("improvements", [])],
+            "evidence": ["remote judge response"],
         })
     overall = result.get("overall")
     if not isinstance(overall, (int, float)):
@@ -273,11 +360,12 @@ def main() -> int:
     verify = read_state(os.path.join(state_dir, "verify.json"))
 
     failing = bool(verify and verify.get("status") == "fail")
+    signals = repository_signals(os.path.abspath(args.repo_root))
 
     dimensions = []
     for name in DIMENSIONS:
-        score, deduction, questions, improvements = heuristic_score(
-            name, plan, demo, verify,
+        score, deduction, questions, improvements, evidence = heuristic_score(
+            name, plan, demo, verify, signals,
         )
         dimensions.append({
             "name": name,
@@ -285,6 +373,7 @@ def main() -> int:
             "deduction_reason": deduction or "Default score; reviewer should adjust.",
             "judge_questions": questions,
             "improvements": improvements,
+            "evidence": evidence,
         })
     dimensions = cap_on_failure(dimensions, failing)
     overall = round(sum(d["score"] for d in dimensions) / len(dimensions), 2)

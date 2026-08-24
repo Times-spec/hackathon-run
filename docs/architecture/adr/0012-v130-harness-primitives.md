@@ -55,8 +55,10 @@ MCP tools expose the same primitives: `resume`, `sprint_new`,
 ### Negative
 
 - New artifacts add a small amount of state to `.hackathon/`.
-- The evaluator is prompt/contract-driven, not a full QA runtime; teams that
-  want browser-level QA still need to wire Playwright or another tool.
+- Evaluator identity is declared rather than cryptographically authenticated.
+  Runtime gates now reject self-evaluation, replay command/test evidence, and
+  enforce immutable criterion/rubric thresholds; browser-level QA still needs
+  an explicit replay command such as Playwright.
 - Existing plans remain valid (new fields are optional), but teams should
   regenerate plans through `scope-knife` to get the default-FAIL fields.
 
@@ -65,3 +67,11 @@ MCP tools expose the same primitives: `resume`, `sprint_new`,
 - Wire `fast-verify` output back into `plan.features[].passes`.
 - Add a typed evaluator protocol for `HACKATHON_JUDGE_BACKEND`.
 - Add a full browser-based evaluator example.
+
+## 2026-08-24 runtime hardening
+
+`sprint accept` now treats the prompt contract as necessary but insufficient:
+PASS is rejected without distinct declared identities, replayable evidence,
+criterion scores above their hard thresholds, and every rubric dimension above
+its immutable threshold. This closes the original soft-contract gap while
+retaining the lightweight file-based protocol.

@@ -34,20 +34,24 @@
     },
     "secret_scan": {
       "type": "object",
-      "required": ["clean", "findings"],
+      "required": ["clean", "findings", "history_required", "history_scanned", "history_truncated"],
       "additionalProperties": false,
       "properties": {
         "clean": { "type": "boolean" },
+        "history_required": { "type": "boolean" },
+        "history_scanned": { "type": "boolean" },
+        "history_truncated": { "type": "boolean" },
         "findings": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["file", "pattern", "line"],
+              "required": ["file", "pattern", "line", "source"],
             "additionalProperties": false,
             "properties": {
               "file": { "type": "string" },
               "pattern": { "type": "string" },
-              "line": { "type": "integer", "minimum": 1 }
+              "line": { "type": "integer", "minimum": 1 },
+              "source": { "enum": ["working-tree", "git-history"] }
             }
           }
         }

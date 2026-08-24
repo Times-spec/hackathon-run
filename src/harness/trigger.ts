@@ -167,6 +167,28 @@ const PARAPHRASE_GROUPS: Record<string, string[]> = {
   time: ['schedule', 'allocate', 'clock', 'hours', 'deadline', 'remaining', 'budget', 'minutes'],
 };
 
+// CJK text is not whitespace-tokenized like English. Map intent-bearing
+// fragments to the same domain groups used by the zero-dependency synonym
+// fallback. This keeps local matching useful without requiring embeddings.
+const CJK_INTENT_PATTERNS: Array<[group: string, pattern: RegExp]> = [
+  ['scope', /砍掉|砍功能|裁剪|缩小范围|功能太多|最小可行|最小版本|聚焦/],
+  ['verify', /验证|测试|能不能跑|是否可用|检查功能|冒烟/],
+  ['demo', /演示|路演|讲稿|彩排|展示/],
+  ['team', /分工|谁做|角色|负责人|卡住|阻塞/],
+  ['retro', /复盘|事后总结|经验总结/],
+  ['stack', /技术栈|框架|选型|用什么技术/],
+  ['decision', /记录决策|为什么选择|取舍|决策日志/],
+  ['recovery', /故障|崩溃|兜底|恢复|救火/],
+  ['ship', /提交|打包|密钥|泄露|发布|交付|最终检查/],
+  ['judge', /评委|评分|评审|模拟打分/],
+  ['clarify', /澄清|想法|目标|需求不清/],
+  ['time', /时间|排期|截止|剩余多久|预算分钟/],
+];
+
+function cjkIntentGroups(text: string): string[] {
+  return CJK_INTENT_PATTERNS.filter(([, pattern]) => pattern.test(text)).map(([group]) => group);
+}
+
 const TOKEN_TO_GROUPS = new Map<string, string[]>();
 for (const [group, members] of Object.entries(PARAPHRASE_GROUPS)) {
   for (const token of [group, ...members]) {
@@ -204,6 +226,30 @@ function rankCandidates(candidates: MatchCandidate[], byName: Map<string, SkillM
 export function matchSkill(utterance: string, skills: SkillManifest[]): MatchResult {
   const utteranceWords = tokens(utterance);
   const byName = new Map(skills.map((s) => [s.frontmatter.name, s]));
+
+  const cjkGroups = cjkIntentGroups(utterance);
+  if (cjkGroups.length > 0) {
+    const localizedWords = [
+      ...utteranceWords,
+      ...expandWithParaphrases(cjkGroups).filter((word) => !utteranceWords.includes(word)),
+    ];
+    const localizedCandidates: MatchCandidate[] = skills.map((s) => {
+      const r = score(localizedWords, buildBag(s));
+      return { name: s.frontmatter.name, score: r.score, reasons: r.reasons };
+    });
+    rankCandidates(localizedCandidates, byName);
+    const localizedTop = localizedCandidates[0];
+    if (localizedTop && localizedTop.score > 0) {
+      localizedTop.reasons = [...localizedTop.reasons, 'CJK intent expansion'];
+      return {
+        skill: byName.get(localizedTop.name) ?? null,
+        score: localizedTop.score,
+        candidates: localizedCandidates,
+        fallback: true,
+        source: 'synonym',
+      };
+    }
+  }
 
   const candidates: MatchCandidate[] = skills.map((s) => {
     const bag = buildBag(s);

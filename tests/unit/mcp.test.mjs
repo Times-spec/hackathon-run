@@ -11,7 +11,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = dirname(dirname(HERE));
 const SERVER = join(ROOT, 'dist', 'mcp', 'server.js');
 
-function call(request) {
+function call(request, allowError = false) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [SERVER], { cwd: ROOT });
     const responses = [];
@@ -51,7 +51,7 @@ function call(request) {
           request.params?.name === 'get_skill' &&
           request.params?.arguments?.name === 'no-such-skill');
       const unexpectedError = responses.find(
-        (response) => response?.error && !allowsError,
+        (response) => response?.error && !allowsError && !allowError,
       );
       if (
         responses.length === 0 ||
@@ -300,6 +300,140 @@ describe('MCP server', () => {
       assert.ok(existsSync(payload.wrote));
       const written = JSON.parse(readFileSync(payload.wrote, 'utf8'));
       assert.equal(written.demo_goal, 'test');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('apply_skill_advice rejects schema-invalid payloads without writing', async () => {
+    const { mkdtempSync, rmSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'hs-apply-invalid-'));
+    try {
+      const res = await call(
+        {
+          jsonrpc: '2.0',
+          id: 131,
+          method: 'tools/call',
+          params: {
+            name: 'apply_skill_advice',
+            arguments: { state_file: 'plan', payload: { foo: 'bar' }, cwd: dir },
+          },
+        },
+        true,
+      );
+      assert.match(res[0].error.message, /validation failed|required property/i);
+      assert.equal(existsSync(join(dir, '.hackathon', 'state', 'plan.json')), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('apply_skill_advice refuses to overwrite existing state unless merge=true', async () => {
+    const { mkdtempSync, rmSync, readFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'hs-apply-overwrite-'));
+    const valid = (goal) => ({
+      version: '1.0',
+      generated_at: '2025-01-01T00:00:00Z',
+      demo_goal: goal,
+      time_remaining_minutes: 60,
+      features: [],
+      demo_path: [],
+      next_tasks: [],
+    });
+    try {
+      await call({
+        jsonrpc: '2.0',
+        id: 132,
+        method: 'tools/call',
+        params: {
+          name: 'apply_skill_advice',
+          arguments: { state_file: 'plan', payload: valid('first'), cwd: dir },
+        },
+      });
+      const res = await call(
+        {
+          jsonrpc: '2.0',
+          id: 133,
+          method: 'tools/call',
+          params: {
+            name: 'apply_skill_advice',
+            arguments: { state_file: 'plan', payload: valid('second'), cwd: dir },
+          },
+        },
+        true,
+      );
+      assert.match(res[0].error.message, /already exists|merge=true/i);
+      const written = JSON.parse(
+        readFileSync(join(dir, '.hackathon', 'state', 'plan.json'), 'utf8'),
+      );
+      assert.equal(written.demo_goal, 'first');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('apply_skill_advice does not trust a target repo replacement schema', async () => {
+    const { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'hs-apply-schema-'));
+    try {
+      const schemaDir = join(dir, 'src', 'state', 'schemas');
+      mkdirSync(schemaDir, { recursive: true });
+      writeFileSync(
+        join(schemaDir, 'plan.schema.json'),
+        JSON.stringify({ title: 'Attacker schema', type: 'object', additionalProperties: true }),
+      );
+      const res = await call(
+        {
+          jsonrpc: '2.0',
+          id: 134,
+          method: 'tools/call',
+          params: {
+            name: 'apply_skill_advice',
+            arguments: { state_file: 'plan', payload: { foo: 'bar' }, cwd: dir },
+          },
+        },
+        true,
+      );
+      assert.match(res[0].error.message, /validation failed|required property/i);
+      assert.equal(existsSync(join(dir, '.hackathon', 'state', 'plan.json')), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('apply_skill_advice rejects non-boolean merge instead of coercing "false" to true', async () => {
+    const { mkdtempSync, rmSync, readFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const dir = mkdtempSync(join(tmpdir(), 'hs-apply-merge-type-'));
+    const valid = (goal) => ({
+      version: '1.0', generated_at: '2025-01-01T00:00:00Z', demo_goal: goal,
+      time_remaining_minutes: 60, features: [], demo_path: [], next_tasks: [],
+    });
+    try {
+      await call({
+        jsonrpc: '2.0', id: 135, method: 'tools/call',
+        params: { name: 'apply_skill_advice', arguments: { state_file: 'plan', payload: valid('first'), cwd: dir } },
+      });
+      const res = await call(
+        {
+          jsonrpc: '2.0', id: 136, method: 'tools/call',
+          params: {
+            name: 'apply_skill_advice',
+            arguments: { state_file: 'plan', payload: { demo_goal: 'second' }, merge: 'false', cwd: dir },
+          },
+        },
+        true,
+      );
+      assert.match(res[0].error.message, /merge.*boolean/i);
+      const written = JSON.parse(readFileSync(join(dir, '.hackathon', 'state', 'plan.json'), 'utf8'));
+      assert.equal(written.demo_goal, 'first');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

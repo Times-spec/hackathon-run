@@ -1,5 +1,5 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "prize.schema.json",
   "title": "prize-strategy output",
   "type": "object",
@@ -15,16 +15,20 @@
       "properties": {
         "name": { "type": "string" },
         "fit_score": { "type": "number", "minimum": 0, "maximum": 1 },
+        "selection_score": { "type": "number", "minimum": -1, "maximum": 1 },
         "weight": { "type": "integer", "minimum": 0 },
         "breakdown": {
           "type": "object",
-          "required": ["criteria_overlap", "demo_goal_match", "stack_match", "team_fit"],
+          "required": ["criteria_overlap", "demo_goal_match", "stack_match", "team_fit", "time_feasibility", "demo_feasibility", "previous_prize"],
           "additionalProperties": false,
           "properties": {
             "criteria_overlap": { "type": "number", "minimum": 0, "maximum": 1 },
             "demo_goal_match": { "type": "number", "minimum": 0, "maximum": 1 },
             "stack_match": { "type": "number", "minimum": 0, "maximum": 1 },
-            "team_fit": { "type": "number", "minimum": 0, "maximum": 1 }
+            "team_fit": { "type": "number", "minimum": 0, "maximum": 1 },
+            "time_feasibility": { "type": "number", "minimum": 0, "maximum": 1 },
+            "demo_feasibility": { "type": "number", "minimum": 0, "maximum": 1 },
+            "previous_prize": { "type": "boolean" }
           }
         },
         "rationale": { "type": "string" }
